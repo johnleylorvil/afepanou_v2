@@ -178,7 +178,7 @@ const Banners = () => {
               Nouvelle Bannière
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-w-lg" data-testid="banner-dialog">
+          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto" data-testid="banner-dialog">
             <DialogHeader>
               <DialogTitle>{editingBanner ? 'Modifier la bannière' : 'Nouvelle bannière'}</DialogTitle>
             </DialogHeader>
