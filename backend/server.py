@@ -467,6 +467,30 @@ async def update_product_quantity(product_id: str, quantity: int, current_user: 
     
     return {"message": "Quantity updated successfully", "new_quantity": quantity}
 
+class ProductPartialUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    sale_price: Optional[float] = None
+    category_id: Optional[str] = None
+    visible_on_shop: Optional[bool] = None
+    low_stock_threshold: Optional[int] = None
+
+@api_router.patch("/products/{product_id}")
+async def patch_product(product_id: str, update_data: ProductPartialUpdate, current_user: User = Depends(get_current_manager)):
+    """Partial update of a product - only updates provided fields"""
+    result = await db.products.find_one({"id": product_id}, {"_id": 0})
+    if not result:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    # Only include fields that are not None
+    update_dict = {k: v for k, v in update_data.model_dump().items() if v is not None}
+    if update_dict:
+        update_dict['updated_at'] = datetime.now(timezone.utc).isoformat()
+        await db.products.update_one({"id": product_id}, {"$set": update_dict})
+    
+    updated_product = await db.products.find_one({"id": product_id}, {"_id": 0})
+    return updated_product
+
 @api_router.delete("/products/{product_id}")
 async def delete_product(product_id: str, current_user: User = Depends(get_current_manager)):
     result = await db.products.delete_one({"id": product_id})
