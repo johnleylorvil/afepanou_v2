@@ -62,3 +62,40 @@ PAYPAL_CLIENT_SECRET=votre_client_secret
 - [ ] P2: Dashboard analytics avancé
 - [ ] P2: Mode hors-ligne pour livreurs
 - [ ] P3: Multi-langue (Français/Kreyòl/English)
+
+## 📝 Corrections du 23 Jan 2026 - Bug Fixes Session 2
+
+### Bug 1 : Images ne s'affichaient pas (catégories, produits, médias)
+**Cause :** Les endpoints d'upload d'images n'existaient pas pour catégories et média
+**Solution :**
+- Ajouté `POST /api/categories/{id}/upload-image` dans afepanou_routes.py
+- Ajouté `POST /api/media-content/{id}/upload-image` dans afepanou_routes.py
+- Créé les dossiers `/app/backend/uploads/categories` et `/app/backend/uploads/media`
+- Mis à jour `Categories.jsx` avec section upload d'image fonctionnelle
+- Ajouté `image_url` au modèle `CategoryBase` dans server.py
+
+### Bug 2 : Catégories n'apparaissaient pas dans "Explorer les catégories"
+**Cause :** La page n'existait pas, le bouton pointait vers le catalogue
+**Solution :**
+- Créé `CategoriesPage.jsx` - nouvelle page dédiée affichant TOUTES les catégories
+- Ajouté route `/shop/categories` dans App.js
+- Modifié bouton "Explorer" dans Afepanou.jsx pour pointer vers la bonne page
+
+### Bug 3 : Modale bannière sans scroll
+**Cause :** `DialogContent` n'avait pas de propriétés CSS pour scroll
+**Solution :**
+- Ajouté `max-h-[90vh] overflow-y-auto` au DialogContent dans Banners.jsx
+- Le bouton "Créer" est maintenant accessible via scroll
+
+### Fichiers modifiés
+- `/app/backend/server.py` - Ajouté `image_url` au modèle Category
+- `/app/backend/afepanou_routes.py` - Ajouté endpoints upload images
+- `/app/frontend/src/components/manager/Categories.jsx` - Upload d'image dans formulaire
+- `/app/frontend/src/components/manager/Banners.jsx` - Scroll dans modale
+- `/app/frontend/src/components/shop/CategoriesPage.jsx` - Nouvelle page
+- `/app/frontend/src/components/shop/Catalog.jsx` - Support category_id
+- `/app/frontend/src/App.js` - Nouvelle route /shop/categories
+
+### Tests passés
+- Backend: 100% (13/13 tests)
+- Frontend: 100% (tous composants fonctionnels)
