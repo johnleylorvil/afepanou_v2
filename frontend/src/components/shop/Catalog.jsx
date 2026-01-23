@@ -43,16 +43,19 @@ const Catalog = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [products, setProducts] = useState([]);
   const [filteredProducts, setFilteredProducts] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [searchQuery, setSearchQuery] = useState(searchParams.get('search') || '');
   const [cartCount, setCartCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState(searchParams.get('category') || 'all');
+  const [selectedCategoryId, setSelectedCategoryId] = useState(searchParams.get('category_id') || '');
   const [sortBy, setSortBy] = useState('name');
   const [viewMode, setViewMode] = useState('grid');
   const [showMobileFilter, setShowMobileFilter] = useState(false);
 
   useEffect(() => {
     loadProducts();
+    loadCategories();
     loadCartCount();
     window.addEventListener('cartUpdated', loadCartCount);
     return () => window.removeEventListener('cartUpdated', loadCartCount);
@@ -60,17 +63,36 @@ const Catalog = () => {
 
   useEffect(() => {
     filterAndSortProducts();
-  }, [products, searchQuery, selectedCategory, sortBy]);
+  }, [products, searchQuery, selectedCategory, selectedCategoryId, sortBy]);
 
   const loadProducts = async () => {
     try {
-      const response = await fetch(`${API}/shop/products`);
+      // Check if filtering by category_id
+      const categoryId = searchParams.get('category_id');
+      let url = `${API}/shop/products`;
+      if (categoryId) {
+        url += `?category_id=${categoryId}`;
+        setSelectedCategoryId(categoryId);
+      }
+      const response = await fetch(url);
       const data = await response.json();
       setProducts(data);
     } catch (error) {
       console.error('Error loading products:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadCategories = async () => {
+    try {
+      const response = await fetch(`${API}/shop/categories`);
+      if (response.ok) {
+        const data = await response.json();
+        setCategories(data);
+      }
+    } catch (error) {
+      console.error('Error loading categories:', error);
     }
   };
 
@@ -93,7 +115,12 @@ const Catalog = () => {
       );
     }
 
-    if (selectedCategory && selectedCategory !== 'all') {
+    // Filter by category_id if set
+    if (selectedCategoryId) {
+      filtered = filtered.filter(p => p.category_id === selectedCategoryId);
+    }
+    // Otherwise filter by category name (legacy support)
+    else if (selectedCategory && selectedCategory !== 'all') {
       filtered = filtered.filter(p => {
         const name = p.name.toLowerCase();
         switch(selectedCategory) {
