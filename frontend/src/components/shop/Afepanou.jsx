@@ -532,6 +532,77 @@ const Afepanou = () => {
         </section>
       )}
 
+      {/* ===== MEDIA CONTENT SECTION ===== */}
+      {mediaContent.length > 0 && (
+        <section className="py-16 bg-white" data-testid="media-content-section">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            {mediaContent.map((content, index) => (
+              <div 
+                key={content.id} 
+                className={`grid grid-cols-1 lg:grid-cols-2 gap-12 items-center ${index > 0 ? 'mt-20' : ''}`}
+                data-testid={`media-content-${content.id}`}
+              >
+                {/* Image Side */}
+                <div className={`relative ${index % 2 === 1 ? 'lg:order-2' : ''}`}>
+                  <div className="relative rounded-2xl overflow-hidden shadow-xl">
+                    {content.image_url ? (
+                      <img 
+                        src={content.image_url.startsWith('http') ? content.image_url : `${API.replace('/api', '')}${content.image_url}`}
+                        alt={content.title}
+                        className="w-full h-80 lg:h-96 object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-80 lg:h-96 bg-gradient-to-br from-[#1A7F4B] to-[#155D38] flex items-center justify-center">
+                        <span className="text-white text-6xl font-black opacity-20">{content.title.charAt(0)}</span>
+                      </div>
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/30 to-transparent" />
+                  </div>
+                  {/* Decorative element */}
+                  <div className="absolute -bottom-4 -right-4 w-24 h-24 bg-[#E8F5EE] rounded-2xl -z-10" />
+                </div>
+
+                {/* Text Side */}
+                <div className={index % 2 === 1 ? 'lg:order-1' : ''}>
+                  <span className="inline-block px-4 py-2 bg-[#E8F5EE] text-[#1A7F4B] rounded-full text-sm font-semibold tracking-wide mb-5">
+                    À DÉCOUVRIR
+                  </span>
+                  <h2 className="text-3xl md:text-4xl font-black text-gray-900 mb-5 leading-tight" style={{fontFamily: 'Poppins, sans-serif'}}>
+                    {content.title}
+                  </h2>
+                  <p className="text-lg text-gray-600 mb-6 leading-relaxed">
+                    {content.description}
+                  </p>
+                  
+                  {/* Product Tags */}
+                  {content.product_tags && content.product_tags.length > 0 && (
+                    <div className="flex flex-wrap gap-2 mb-6">
+                      {content.product_tags.map((tag, tagIndex) => (
+                        <Link key={tagIndex} to={`/shop/catalog?search=${encodeURIComponent(tag)}`}>
+                          <Badge
+                            variant="outline"
+                            className="text-sm px-4 py-2 border-[#1A7F4B] text-[#1A7F4B] hover:bg-[#E8F5EE] cursor-pointer rounded-full"
+                          >
+                            {tag}
+                          </Badge>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                  
+                  <Link to="/shop/catalog">
+                    <Button className="h-12 px-8 text-base font-bold rounded-full bg-[#1A7F4B] hover:bg-[#155D38] text-white">
+                      Découvrir
+                      <ArrowRight className="ml-2 w-5 h-5" />
+                    </Button>
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* ===== NEW PRODUCTS SECTION ===== */}
       <section className="py-16 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
