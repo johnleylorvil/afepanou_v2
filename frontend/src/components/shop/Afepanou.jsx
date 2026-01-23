@@ -431,9 +431,9 @@ const Afepanou = () => {
               <p className="text-gray-500 mb-8 leading-relaxed">
                 Chaque produit est sélectionné avec soin pour garantir une qualité supérieure et soutenir l'économie locale.
               </p>
-              <Link to="/shop/catalog">
+              <Link to="/shop/categories">
                 <Button className="h-12 px-8 text-base font-bold rounded-full bg-gray-900 hover:bg-gray-800 text-white">
-                  Explorer Maintenant
+                  Explorer les Catégories
                   <ArrowRight className="ml-2 w-5 h-5" />
                 </Button>
               </Link>
