@@ -1385,6 +1385,66 @@ async def reject_moncash_payment(order_id: str, reason: str = "", current_user: 
     
     return {"message": "Payment rejected.", "reason": reason}
 
+# ==================== CURRENCY EXCHANGE RATE SYSTEM ====================
+
+# Default exchange rate HTG to USD (can be updated by admin)
+DEFAULT_HTG_TO_USD_RATE = 132.0  # 1 USD = 132 HTG (approximate current rate)
+
+class ExchangeRateUpdate(BaseModel):
+    htg_to_usd_rate: float
+    notes: Optional[str] = None
+
+# Get current exchange rate (public)
+@api_router.get("/settings/exchange-rate")
+async def get_exchange_rate():
+    """Get the current HTG to USD exchange rate"""
+    rate_setting = await db.settings.find_one({"key": "htg_to_usd_rate"}, {"_id": 0})
+    
+    if rate_setting:
+        return {
+            "htg_to_usd_rate": rate_setting.get("value", DEFAULT_HTG_TO_USD_RATE),
+            "last_updated": rate_setting.get("updated_at"),
+            "notes": rate_setting.get("notes", "")
+        }
+    
+    return {
+        "htg_to_usd_rate": DEFAULT_HTG_TO_USD_RATE,
+        "last_updated": None,
+        "notes": "Taux par défaut"
+    }
+
+# Update exchange rate (admin only)
+@api_router.put("/settings/exchange-rate")
+async def update_exchange_rate(rate_data: ExchangeRateUpdate, current_user: User = Depends(get_current_manager)):
+    """Update the HTG to USD exchange rate (admin only)"""
+    if rate_data.htg_to_usd_rate <= 0:
+        raise HTTPException(status_code=400, detail="Le taux de change doit être positif")
+    
+    await db.settings.update_one(
+        {"key": "htg_to_usd_rate"},
+        {"$set": {
+            "key": "htg_to_usd_rate",
+            "value": rate_data.htg_to_usd_rate,
+            "notes": rate_data.notes or "",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "updated_by": current_user.id
+        }},
+        upsert=True
+    )
+    
+    return {
+        "message": "Taux de change mis à jour avec succès",
+        "htg_to_usd_rate": rate_data.htg_to_usd_rate
+    }
+
+# Helper function to convert HTG to USD
+async def convert_htg_to_usd(amount_htg: float) -> tuple:
+    """Convert HTG to USD and return (usd_amount, rate_used)"""
+    rate_setting = await db.settings.find_one({"key": "htg_to_usd_rate"}, {"_id": 0})
+    rate = rate_setting.get("value", DEFAULT_HTG_TO_USD_RATE) if rate_setting else DEFAULT_HTG_TO_USD_RATE
+    usd_amount = round(amount_htg / rate, 2)
+    return usd_amount, rate
+
 # ==================== PAYPAL PAYMENT ROUTES ====================
 
 import paypalrestsdk
@@ -1394,124 +1454,124 @@ paypal_mode = os.environ.get('PAYPAL_MODE', 'sandbox')
 paypal_client_id = os.environ.get('PAYPAL_CLIENT_ID', '')
 paypal_client_secret = os.environ.get('PAYPAL_CLIENT_SECRET', '')
 
-paypalrestsdk.configure({
-    "mode": paypal_mode,  # sandbox or live
-    "client_id": paypal_client_id,
-    "client_secret": paypal_client_secret
-})
+if paypal_client_id and paypal_client_secret:
+    paypalrestsdk.configure({
+        "mode": paypal_mode,
+        "client_id": paypal_client_id,
+        "client_secret": paypal_client_secret
+    })
 
 class PayPalOrderCreate(BaseModel):
-    total_amount: float
-    currency: str = "USD"
-    order_id: Optional[str] = None  # Our internal order ID
+    total_amount_htg: float  # Amount in HTG (Gourdes)
+    order_id: Optional[str] = None
     description: Optional[str] = "Afepanou - Commande"
+    customer_name: Optional[str] = None
+    customer_phone: Optional[str] = None
+    customer_email: Optional[str] = None
+    delivery_address: Optional[str] = None
+    items: Optional[List[Dict[str, Any]]] = None
+    notes: Optional[str] = None
 
 class PayPalCaptureRequest(BaseModel):
     payment_id: str
     payer_id: str
+    order_id: Optional[str] = None
 
 # Get PayPal configuration (public - for frontend)
 @api_router.get("/paypal/config")
 async def get_paypal_config():
+    """Get PayPal configuration including exchange rate for frontend"""
+    rate_setting = await db.settings.find_one({"key": "htg_to_usd_rate"}, {"_id": 0})
+    exchange_rate = rate_setting.get("value", DEFAULT_HTG_TO_USD_RATE) if rate_setting else DEFAULT_HTG_TO_USD_RATE
+    
     return {
         "client_id": paypal_client_id,
-        "mode": paypal_mode
+        "mode": paypal_mode,
+        "is_configured": bool(paypal_client_id and paypal_client_secret),
+        "exchange_rate": exchange_rate,
+        "currency_from": "HTG",
+        "currency_to": "USD"
     }
 
-# Create PayPal payment
-@api_router.post("/paypal/create-payment")
-async def create_paypal_payment(order_data: PayPalOrderCreate):
-    try:
-        payment = paypalrestsdk.Payment({
-            "intent": "sale",
-            "payer": {
-                "payment_method": "paypal"
-            },
-            "redirect_urls": {
-                "return_url": "http://localhost:3000/shop/checkout/success",
-                "cancel_url": "http://localhost:3000/shop/checkout/cancel"
-            },
-            "transactions": [{
-                "item_list": {
-                    "items": [{
-                        "name": order_data.description,
-                        "sku": order_data.order_id or "order",
-                        "price": f"{order_data.total_amount:.2f}",
-                        "currency": order_data.currency,
-                        "quantity": 1
-                    }]
-                },
-                "amount": {
-                    "total": f"{order_data.total_amount:.2f}",
-                    "currency": order_data.currency
-                },
-                "description": order_data.description
-            }]
-        })
-
-        if payment.create():
-            # Find approval URL
-            approval_url = None
-            for link in payment.links:
-                if link.rel == "approval_url":
-                    approval_url = link.href
-                    break
-            
-            return {
-                "success": True,
-                "payment_id": payment.id,
-                "approval_url": approval_url
-            }
-        else:
-            raise HTTPException(status_code=400, detail=payment.error)
-            
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-# Execute/Capture PayPal payment
-@api_router.post("/paypal/execute-payment")
-async def execute_paypal_payment(capture_data: PayPalCaptureRequest):
-    try:
-        payment = paypalrestsdk.Payment.find(capture_data.payment_id)
-        
-        if payment.execute({"payer_id": capture_data.payer_id}):
-            # Payment was successful
-            # Update order status in database
-            transaction = payment.transactions[0]
-            
-            # Find and update the order if we have an order_id
-            if transaction.item_list and transaction.item_list.items:
-                order_id = transaction.item_list.items[0].sku
-                if order_id and order_id != "order":
-                    await db.orders.update_one(
-                        {"id": order_id},
-                        {"$set": {
-                            "status": "validated",
-                            "payment_method": "paypal",
-                            "paypal_payment_id": payment.id,
-                            "payment_verified": True,
-                            "payment_verified_at": datetime.now(timezone.utc).isoformat(),
-                            "updated_at": datetime.now(timezone.utc).isoformat()
-                        }}
-                    )
-            
-            return {
-                "success": True,
-                "payment_id": payment.id,
-                "state": payment.state,
-                "message": "Paiement effectué avec succès!"
-            }
-        else:
-            raise HTTPException(status_code=400, detail=payment.error)
-            
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-# PayPal v2 SDK style - Create Order (alternative approach)
+# Create PayPal order with automatic HTG to USD conversion
 @api_router.post("/paypal/orders")
 async def create_paypal_order(order_data: PayPalOrderCreate):
-    """Create a PayPal order for frontend PayPal Buttons integration"""
+    """Create a PayPal order with automatic HTG to USD conversion"""
+    if not paypal_client_id or not paypal_client_secret:
+        raise HTTPException(status_code=400, detail="PayPal non configuré. Veuillez contacter l'administrateur.")
+    
     try:
+        # Convert HTG to USD
+        usd_amount, rate_used = await convert_htg_to_usd(order_data.total_amount_htg)
+        
+        if usd_amount < 1.00:
+            raise HTTPException(status_code=400, detail="Montant trop faible pour PayPal (minimum ~132 HTG)")
+        
+        # Create internal order first if items provided
+        internal_order_id = None
+        if order_data.items and order_data.customer_name:
+            # Get or create client
+            default_site = await db.sites.find_one({}, {"_id": 0})
+            client_data = None
+            
+            if order_data.customer_email:
+                client_data = await db.clients.find_one({"email": order_data.customer_email}, {"_id": 0})
+            
+            if not client_data:
+                client_data = {
+                    "id": str(uuid.uuid4()),
+                    "name": order_data.customer_name,
+                    "email": order_data.customer_email or "",
+                    "phone": order_data.customer_phone or "",
+                    "address": order_data.delivery_address or "",
+                    "site_id": default_site['id'] if default_site else "",
+                    "created_at": datetime.now(timezone.utc).isoformat()
+                }
+                await db.clients.insert_one(client_data)
+            
+            # Generate PO number
+            last_order = await db.orders.find_one(
+                {"po_number": {"$regex": "^PP-"}},
+                {"_id": 0, "po_number": 1},
+                sort=[("created_at", -1)]
+            )
+            
+            if last_order:
+                try:
+                    last_num = int(last_order['po_number'].split('-')[1])
+                    po_number = f"PP-{str(last_num + 1).zfill(4)}"
+                except:
+                    po_number = f"PP-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+            else:
+                po_number = "PP-0001"
+            
+            internal_order_id = str(uuid.uuid4())
+            
+            # Create order with pending_paypal status
+            order_doc = {
+                "id": internal_order_id,
+                "client_id": client_data['id'],
+                "site_id": default_site['id'] if default_site else None,
+                "session_id": None,
+                "po_number": po_number,
+                "items": order_data.items,
+                "total_amount": order_data.total_amount_htg,
+                "total_amount_usd": usd_amount,
+                "exchange_rate_used": rate_used,
+                "status": "pending_paypal",
+                "payment_method": "paypal",
+                "assigned_to": None,
+                "delivery_address": order_data.delivery_address,
+                "customer_phone": order_data.customer_phone,
+                "customer_name": order_data.customer_name,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "created_by": None,
+                "notes": order_data.notes
+            }
+            await db.orders.insert_one(order_doc)
+        
+        # Create PayPal payment
         payment = paypalrestsdk.Payment({
             "intent": "sale",
             "payer": {
@@ -1519,54 +1579,110 @@ async def create_paypal_order(order_data: PayPalOrderCreate):
             },
             "transactions": [{
                 "amount": {
-                    "total": f"{order_data.total_amount:.2f}",
-                    "currency": order_data.currency
+                    "total": f"{usd_amount:.2f}",
+                    "currency": "USD"
                 },
-                "description": order_data.description,
-                "custom": order_data.order_id or ""
+                "description": f"{order_data.description} ({order_data.total_amount_htg:.0f} HTG)",
+                "custom": internal_order_id or order_data.order_id or ""
             }]
         })
 
         if payment.create():
+            # Update order with PayPal payment ID
+            if internal_order_id:
+                await db.orders.update_one(
+                    {"id": internal_order_id},
+                    {"$set": {"paypal_payment_id": payment.id}}
+                )
+            
             return {
                 "id": payment.id,
-                "status": "CREATED"
+                "status": "CREATED",
+                "order_id": internal_order_id,
+                "amount_htg": order_data.total_amount_htg,
+                "amount_usd": usd_amount,
+                "exchange_rate": rate_used
             }
         else:
-            raise HTTPException(status_code=400, detail=str(payment.error))
+            # Clean up order if PayPal failed
+            if internal_order_id:
+                await db.orders.delete_one({"id": internal_order_id})
+            raise HTTPException(status_code=400, detail=f"Erreur PayPal: {payment.error}")
             
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Erreur serveur: {str(e)}")
 
-# Capture PayPal order (for frontend buttons)
+# Capture/Execute PayPal payment
 @api_router.post("/paypal/orders/{payment_id}/capture")
-async def capture_paypal_order(payment_id: str, payer_id: str):
+async def capture_paypal_order(payment_id: str, payer_id: str, order_id: Optional[str] = None):
+    """Capture a PayPal payment after user approval"""
+    if not paypal_client_id or not paypal_client_secret:
+        raise HTTPException(status_code=400, detail="PayPal non configuré")
+    
     try:
         payment = paypalrestsdk.Payment.find(payment_id)
         
         if payment.execute({"payer_id": payer_id}):
+            # Get internal order ID from payment custom field or parameter
+            internal_order_id = order_id
+            if payment.transactions and payment.transactions[0].custom:
+                internal_order_id = payment.transactions[0].custom
+            
+            # Update order status
+            if internal_order_id:
+                await db.orders.update_one(
+                    {"id": internal_order_id},
+                    {"$set": {
+                        "status": "validated",
+                        "payment_verified": True,
+                        "paypal_payer_id": payer_id,
+                        "payment_verified_at": datetime.now(timezone.utc).isoformat(),
+                        "updated_at": datetime.now(timezone.utc).isoformat()
+                    }}
+                )
+                
+                # Get order details for response
+                order = await db.orders.find_one({"id": internal_order_id}, {"_id": 0})
+                return {
+                    "id": payment.id,
+                    "status": "COMPLETED",
+                    "order_number": order.get("po_number") if order else None,
+                    "message": "Peman regle avèk siksè!"
+                }
+            
             return {
                 "id": payment.id,
-                "status": "COMPLETED"
+                "status": "COMPLETED",
+                "message": "Peman regle avèk siksè!"
             }
         else:
-            raise HTTPException(status_code=400, detail=str(payment.error))
+            raise HTTPException(status_code=400, detail=f"Erreur PayPal: {payment.error}")
             
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Erreur serveur: {str(e)}")
 
 # Get PayPal payment settings (admin)
 @api_router.get("/settings/paypal")
 async def get_paypal_settings(current_user: User = Depends(get_current_manager)):
+    """Get PayPal settings for admin dashboard"""
+    rate_setting = await db.settings.find_one({"key": "htg_to_usd_rate"}, {"_id": 0})
+    exchange_rate = rate_setting.get("value", DEFAULT_HTG_TO_USD_RATE) if rate_setting else DEFAULT_HTG_TO_USD_RATE
+    
     return {
         "mode": paypal_mode,
         "client_id": paypal_client_id[:20] + "..." if paypal_client_id else "Non configuré",
         "is_configured": bool(paypal_client_id and paypal_client_secret),
+        "exchange_rate": exchange_rate,
         "instructions": {
             "sandbox": "Mode test activé. Utilisez des comptes sandbox PayPal pour tester.",
             "live": "Mode production. Les paiements réels seront traités."
         },
-        "switch_instructions": "Pour passer en mode production, modifiez PAYPAL_MODE='live' dans le fichier .env du backend et utilisez vos identifiants PayPal de production."
+        "currency_info": "Les montants sont convertis automatiquement de HTG en USD selon le taux configuré.",
+        "switch_instructions": "Pour passer en mode production, modifiez PAYPAL_MODE='live' dans le fichier .env du backend."
     }
 
 # Include the router in the main app
