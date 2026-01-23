@@ -49,6 +49,30 @@ async def delete_category(cat_id: str, current_user: User = Depends(get_current_
         raise HTTPException(status_code=404, detail="Category not found")
     return {"message": "Category deleted"}
 
+# Upload category image
+@afepanou_router.post("/categories/{cat_id}/upload-image")
+async def upload_category_image(cat_id: str, file: UploadFile = File(...), current_user: User = Depends(get_current_manager)):
+    category = await db.categories.find_one({"id": cat_id}, {"_id": 0})
+    if not category:
+        raise HTTPException(status_code=404, detail="Category not found")
+    
+    allowed_extensions = [".jpg", ".jpeg", ".png", ".webp"]
+    file_extension = os.path.splitext(file.filename)[1].lower()
+    if file_extension not in allowed_extensions:
+        raise HTTPException(status_code=400, detail="Invalid file type")
+    
+    filename = f"category_{cat_id}{file_extension}"
+    file_path = f"/app/backend/uploads/categories/{filename}"
+    os.makedirs("/app/backend/uploads/categories", exist_ok=True)
+    
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+    
+    image_url = f"/uploads/categories/{filename}"
+    await db.categories.update_one({"id": cat_id}, {"$set": {"image_url": image_url}})
+    
+    return {"message": "Image uploaded", "image_url": image_url}
+
 # ==================== BANNERS CRUD ====================
 @afepanou_router.post("/banners", response_model=Banner)
 async def create_banner(banner_input: BannerCreate, current_user: User = Depends(get_current_manager)):
