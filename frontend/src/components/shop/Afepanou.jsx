@@ -53,6 +53,7 @@ const Afepanou = () => {
   const [categories, setCategories] = useState([]);
   const [banners, setBanners] = useState([]);
   const [featuredTags, setFeaturedTags] = useState([]);
+  const [mediaContent, setMediaContent] = useState([]);
   const [currentBanner, setCurrentBanner] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [cartCount, setCartCount] = useState(0);
@@ -77,16 +78,18 @@ const Afepanou = () => {
 
   const loadData = async () => {
     try {
-      const [productsData, categoriesData, bannersData, tagsData] = await Promise.all([
+      const [productsData, categoriesData, bannersData, tagsData, mediaData] = await Promise.all([
         fetch(`${API}/shop/products`).then(r => r.json()),
         fetch(`${API}/shop/categories`).then(r => r.json()),
         fetch(`${API}/shop/banners`).then(r => r.json()),
-        fetch(`${API}/shop/featured-tags`).then(r => r.json())
+        fetch(`${API}/shop/featured-tags`).then(r => r.json()),
+        fetch(`${API}/shop/media-content`).then(r => r.json())
       ]);
       setProducts(productsData);
       setCategories(categoriesData.slice(0, 3));
       setBanners(bannersData);
       setFeaturedTags(tagsData.slice(0, 6));
+      setMediaContent(mediaData);
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
