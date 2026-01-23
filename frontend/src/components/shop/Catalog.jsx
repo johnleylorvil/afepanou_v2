@@ -47,15 +47,14 @@ const Catalog = () => {
   const [searchQuery, setSearchQuery] = useState(searchParams.get('search') || '');
   const [cartCount, setCartCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [selectedCategory, setSelectedCategory] = useState(searchParams.get('category') || 'all');
-  const [selectedCategoryId, setSelectedCategoryId] = useState(searchParams.get('category_id') || '');
+  const [selectedCategoryId, setSelectedCategoryId] = useState(searchParams.get('category_id') || 'all');
   const [sortBy, setSortBy] = useState('name');
   const [viewMode, setViewMode] = useState('grid');
   const [showMobileFilter, setShowMobileFilter] = useState(false);
 
   useEffect(() => {
-    loadProducts();
     loadCategories();
+    loadProducts();
     loadCartCount();
     window.addEventListener('cartUpdated', loadCartCount);
     return () => window.removeEventListener('cartUpdated', loadCartCount);
@@ -63,26 +62,15 @@ const Catalog = () => {
 
   useEffect(() => {
     filterAndSortProducts();
-  }, [products, searchQuery, selectedCategory, selectedCategoryId, sortBy]);
+  }, [products, searchQuery, selectedCategoryId, sortBy]);
 
-  const loadProducts = async () => {
-    try {
-      // Check if filtering by category_id
-      const categoryId = searchParams.get('category_id');
-      let url = `${API}/shop/products`;
-      if (categoryId) {
-        url += `?category_id=${categoryId}`;
-        setSelectedCategoryId(categoryId);
-      }
-      const response = await fetch(url);
-      const data = await response.json();
-      setProducts(data);
-    } catch (error) {
-      console.error('Error loading products:', error);
-    } finally {
-      setLoading(false);
+  // Update URL when category changes
+  useEffect(() => {
+    const categoryId = searchParams.get('category_id');
+    if (categoryId && categoryId !== selectedCategoryId) {
+      setSelectedCategoryId(categoryId);
     }
-  };
+  }, [searchParams]);
 
   const loadCategories = async () => {
     try {
@@ -93,6 +81,18 @@ const Catalog = () => {
       }
     } catch (error) {
       console.error('Error loading categories:', error);
+    }
+  };
+
+  const loadProducts = async () => {
+    try {
+      const response = await fetch(`${API}/shop/products`);
+      const data = await response.json();
+      setProducts(data);
+    } catch (error) {
+      console.error('Error loading products:', error);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -115,27 +115,9 @@ const Catalog = () => {
       );
     }
 
-    // Filter by category_id if set
-    if (selectedCategoryId) {
+    // Filter by category_id
+    if (selectedCategoryId && selectedCategoryId !== 'all') {
       filtered = filtered.filter(p => p.category_id === selectedCategoryId);
-    }
-    // Otherwise filter by category name (legacy support)
-    else if (selectedCategory && selectedCategory !== 'all') {
-      filtered = filtered.filter(p => {
-        const name = p.name.toLowerCase();
-        switch(selectedCategory) {
-          case 'necessites':
-            return name.includes('riz') || name.includes('huile') || name.includes('sucre');
-          case 'agricole':
-            return name.includes('tomate') || name.includes('laitue') || name.includes('oignon') || 
-                   name.includes('haricot') || name.includes('banane') || name.includes('mais') || 
-                   name.includes('manioc') || name.includes('arachide');
-          case 'artisanat':
-            return name.includes('panier') || name.includes('artisan');
-          default:
-            return true;
-        }
-      });
     }
 
     switch(sortBy) {
@@ -155,12 +137,16 @@ const Catalog = () => {
 
   const handleSearch = (e) => {
     e.preventDefault();
-    setSearchParams({ search: searchQuery, category: selectedCategory });
+    setSearchParams({ search: searchQuery, category_id: selectedCategoryId });
   };
 
-  const handleCategoryChange = (category) => {
-    setSelectedCategory(category);
-    setSearchParams({ category, search: searchQuery });
+  const handleCategoryChange = (categoryId) => {
+    setSelectedCategoryId(categoryId);
+    if (categoryId === 'all') {
+      setSearchParams({ search: searchQuery });
+    } else {
+      setSearchParams({ category_id: categoryId, search: searchQuery });
+    }
   };
 
   const addToCart = (product) => {
@@ -180,6 +166,13 @@ const Catalog = () => {
     toast.success(`${product.name} ajouté au panier`);
   };
 
+  // Get current category name
+  const getCurrentCategoryName = () => {
+    if (selectedCategoryId === 'all') return 'Tous les Produits';
+    const category = categories.find(c => c.id === selectedCategoryId);
+    return category ? category.name : 'Tous les Produits';
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-white">
@@ -190,13 +183,6 @@ const Catalog = () => {
       </div>
     );
   }
-
-  const categoryLabels = {
-    'all': 'Tous les Produits',
-    'necessites': 'Première Nécessité',
-    'agricole': 'Produits Agricoles',
-    'artisanat': 'Artisanat'
-  };
 
   return (
     <div className="min-h-screen bg-white">
@@ -252,7 +238,8 @@ const Catalog = () => {
                 placeholder="Rechercher un produit..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full h-11 pl-5 pr-12 border border-gray-300 rounded-full bg-white focus:border-[#1A7F4B]"
+                className="w-full h-11 pl-5 pr-12 border border-gray-300 rounded-full bg-white focus:border-[#1A7F4B] text-base"
+                data-testid="search-input"
               />
               <Button 
                 type="submit" 
@@ -263,41 +250,60 @@ const Catalog = () => {
             </div>
           </form>
 
-          {/* Cart */}
-          <Link to="/shop/cart">
-            <Button className="h-11 px-5 rounded-full bg-[#1A7F4B] hover:bg-[#155D38]">
-              <ShoppingCart className="h-5 w-5 mr-2" />
-              <span className="font-semibold hidden sm:inline">Panier</span>
-              {cartCount > 0 && (
-                <span className="ml-2 bg-white text-[#1A7F4B] text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
-                  {cartCount}
-                </span>
-              )}
-            </Button>
-          </Link>
+          {/* Account & Cart */}
+          <div className="flex items-center gap-3">
+            <Link to="/shop/cart">
+              <Button className="h-11 px-5 rounded-full bg-[#1A7F4B] hover:bg-[#155D38]">
+                <ShoppingCart className="h-5 w-5 mr-2" />
+                <span className="font-semibold hidden sm:inline">Panier</span>
+                {cartCount > 0 && (
+                  <span className="ml-2 bg-white text-[#1A7F4B] text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
+                    {cartCount}
+                  </span>
+                )}
+              </Button>
+            </Link>
+          </div>
         </div>
       </header>
 
-      {/* ===== NAVIGATION BAR ===== */}
+      {/* ===== NAVIGATION BAR WITH DYNAMIC CATEGORIES ===== */}
       <nav className="bg-white border-b border-gray-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between">
           <Link to="/shop" className="bg-[#1A7F4B] hover:bg-[#155D38] p-4">
             <Home className="w-5 h-5 text-white" />
           </Link>
 
-          <div className="hidden md:flex items-center">
-            {Object.entries(categoryLabels).map(([key, label]) => (
+          <div className="hidden md:flex items-center overflow-x-auto">
+            {/* "Tous les Produits" button */}
+            <button
+              className={`px-5 py-4 font-semibold tracking-wide border-b-2 whitespace-nowrap ${
+                selectedCategoryId === 'all' 
+                  ? 'text-[#1A7F4B] bg-[#E8F5EE] border-[#1A7F4B]' 
+                  : 'text-gray-700 border-transparent hover:text-[#1A7F4B] hover:bg-[#E8F5EE] hover:border-[#1A7F4B]'
+              }`}
+              onClick={() => handleCategoryChange('all')}
+              style={{transition: 'all 0.2s ease'}}
+              data-testid="category-all"
+            >
+              TOUS LES PRODUITS
+            </button>
+            
+            {/* Dynamic categories from database */}
+            {categories.map((category) => (
               <button
-                key={key}
-                className={`px-5 py-4 font-semibold tracking-wide border-b-2 ${
-                  selectedCategory === key 
+                key={category.id}
+                className={`px-5 py-4 font-semibold tracking-wide border-b-2 whitespace-nowrap flex items-center gap-2 ${
+                  selectedCategoryId === category.id 
                     ? 'text-[#1A7F4B] bg-[#E8F5EE] border-[#1A7F4B]' 
                     : 'text-gray-700 border-transparent hover:text-[#1A7F4B] hover:bg-[#E8F5EE] hover:border-[#1A7F4B]'
                 }`}
-                onClick={() => handleCategoryChange(key)}
+                onClick={() => handleCategoryChange(category.id)}
                 style={{transition: 'all 0.2s ease'}}
+                data-testid={`category-${category.id}`}
               >
-                {label.toUpperCase()}
+                {category.icon && <span>{category.icon}</span>}
+                {category.name.toUpperCase()}
               </button>
             ))}
           </div>
@@ -326,7 +332,7 @@ const Catalog = () => {
           <div className="flex items-center gap-2 text-sm">
             <Link to="/shop" className="text-gray-500 hover:text-[#1A7F4B]" style={{transition: 'color 0.2s ease'}}>Accueil</Link>
             <ChevronRight className="w-4 h-4 text-gray-400" />
-            <span className="text-gray-900 font-semibold">{categoryLabels[selectedCategory]}</span>
+            <span className="text-gray-900 font-semibold">{getCurrentCategoryName()}</span>
           </div>
         </div>
       </div>
@@ -344,22 +350,34 @@ const Catalog = () => {
                 Filtres
               </h3>
 
-              {/* Categories */}
+              {/* Dynamic Categories in Sidebar */}
               <div className="mb-6">
                 <h4 className="font-bold mb-3 text-gray-700 text-sm tracking-wide">CATÉGORIES</h4>
                 <div className="space-y-1">
-                  {Object.entries(categoryLabels).map(([key, label]) => (
+                  <button
+                    onClick={() => handleCategoryChange('all')}
+                    className={`w-full text-left px-3 py-2.5 rounded-lg font-medium text-sm ${
+                      selectedCategoryId === 'all' 
+                        ? 'bg-[#E8F5EE] text-[#1A7F4B]' 
+                        : 'hover:bg-gray-100 text-gray-600'
+                    }`}
+                    style={{transition: 'all 0.2s ease'}}
+                  >
+                    Tous les Produits
+                  </button>
+                  {categories.map((category) => (
                     <button
-                      key={key}
-                      onClick={() => handleCategoryChange(key)}
-                      className={`w-full text-left px-3 py-2.5 rounded-lg font-medium text-sm ${
-                        selectedCategory === key 
+                      key={category.id}
+                      onClick={() => handleCategoryChange(category.id)}
+                      className={`w-full text-left px-3 py-2.5 rounded-lg font-medium text-sm flex items-center gap-2 ${
+                        selectedCategoryId === category.id 
                           ? 'bg-[#E8F5EE] text-[#1A7F4B]' 
                           : 'hover:bg-gray-100 text-gray-600'
                       }`}
                       style={{transition: 'all 0.2s ease'}}
                     >
-                      {label}
+                      {category.icon && <span>{category.icon}</span>}
+                      {category.name}
                     </button>
                   ))}
                 </div>
@@ -368,49 +386,35 @@ const Catalog = () => {
               {/* Price Sort */}
               <div>
                 <h4 className="font-bold mb-3 text-gray-700 text-sm tracking-wide">TRIER PAR PRIX</h4>
-                <div className="space-y-1">
-                  <button 
-                    onClick={() => setSortBy('price-asc')}
-                    className={`w-full text-left px-3 py-2.5 rounded-lg font-medium text-sm ${
-                      sortBy === 'price-asc' 
-                        ? 'bg-[#E8F5EE] text-[#1A7F4B]' 
-                        : 'hover:bg-gray-100 text-gray-600'
-                    }`}
-                    style={{transition: 'all 0.2s ease'}}
-                  >
-                    Prix croissant ↑
-                  </button>
-                  <button 
-                    onClick={() => setSortBy('price-desc')}
-                    className={`w-full text-left px-3 py-2.5 rounded-lg font-medium text-sm ${
-                      sortBy === 'price-desc' 
-                        ? 'bg-[#E8F5EE] text-[#1A7F4B]' 
-                        : 'hover:bg-gray-100 text-gray-600'
-                    }`}
-                    style={{transition: 'all 0.2s ease'}}
-                  >
-                    Prix décroissant ↓
-                  </button>
-                </div>
+                <Select value={sortBy} onValueChange={setSortBy}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Trier par..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="name">Nom (A-Z)</SelectItem>
+                    <SelectItem value="price-asc">Prix croissant</SelectItem>
+                    <SelectItem value="price-desc">Prix décroissant</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
           </aside>
 
-          {/* ===== PRODUCTS ===== */}
+          {/* ===== PRODUCTS GRID ===== */}
           <main className="flex-1">
             {/* Header */}
-            <div className="bg-white rounded-2xl p-5 mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border border-gray-200">
+            <div className="flex items-center justify-between mb-6">
               <div>
-                <h1 className="text-xl md:text-2xl font-black text-gray-900" style={{fontFamily: 'Poppins, sans-serif'}}>
-                  {categoryLabels[selectedCategory]}
+                <h1 className="text-2xl font-black text-gray-900" style={{fontFamily: 'Poppins, sans-serif'}}>
+                  {getCurrentCategoryName()}
                 </h1>
-                <p className="text-gray-500 mt-1 text-sm">{filteredProducts.length} produit(s) trouvé(s)</p>
+                <p className="text-gray-500 mt-1">{filteredProducts.length} produit(s) trouvé(s)</p>
               </div>
-              
+
               <div className="flex items-center gap-3">
                 <Select value={sortBy} onValueChange={setSortBy}>
-                  <SelectTrigger className="w-44 h-10 rounded-lg border border-gray-300">
-                    <SelectValue placeholder="Trier par" />
+                  <SelectTrigger className="w-40 h-10">
+                    <SelectValue placeholder="Trier par..." />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="name">Nom (A-Z)</SelectItem>
@@ -420,24 +424,16 @@ const Catalog = () => {
                 </Select>
 
                 <div className="flex border border-gray-300 rounded-lg overflow-hidden">
-                  <button 
+                  <button
                     onClick={() => setViewMode('grid')}
-                    className={`p-2.5 ${
-                      viewMode === 'grid' 
-                        ? 'bg-[#1A7F4B] text-white' 
-                        : 'bg-white text-gray-600 hover:bg-gray-100'
-                    }`}
+                    className={`p-2.5 ${viewMode === 'grid' ? 'bg-[#1A7F4B] text-white' : 'bg-white text-gray-600 hover:bg-gray-100'}`}
                     style={{transition: 'all 0.2s ease'}}
                   >
                     <Grid className="w-4 h-4" />
                   </button>
-                  <button 
+                  <button
                     onClick={() => setViewMode('list')}
-                    className={`p-2.5 ${
-                      viewMode === 'list' 
-                        ? 'bg-[#1A7F4B] text-white' 
-                        : 'bg-white text-gray-600 hover:bg-gray-100'
-                    }`}
+                    className={`p-2.5 ${viewMode === 'list' ? 'bg-[#1A7F4B] text-white' : 'bg-white text-gray-600 hover:bg-gray-100'}`}
                     style={{transition: 'all 0.2s ease'}}
                   >
                     <List className="w-4 h-4" />
@@ -446,118 +442,94 @@ const Catalog = () => {
               </div>
             </div>
 
-            {/* Products Grid */}
+            {/* Products */}
             {filteredProducts.length === 0 ? (
-              <div className="bg-white rounded-2xl p-12 text-center border border-gray-200">
-                <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <ShoppingCart className="w-7 h-7 text-gray-400" />
-                </div>
-                <h3 className="text-lg font-bold text-gray-900 mb-2">Aucun produit dans cette catégorie</h3>
-                <p className="text-gray-500 mb-4 text-sm">Essayez une autre catégorie ou recherchez un autre produit</p>
+              <div className="text-center py-16 bg-gray-50 rounded-2xl">
+                <ShoppingCart className="w-16 h-16 text-gray-300 mx-auto mb-4" />
+                <h3 className="text-xl font-bold text-gray-900 mb-2">Aucun produit dans cette catégorie</h3>
+                <p className="text-gray-500 mb-6">Essayez une autre catégorie ou recherchez un autre produit</p>
                 <Button 
-                  onClick={() => handleCategoryChange('all')} 
+                  onClick={() => handleCategoryChange('all')}
                   className="bg-[#1A7F4B] hover:bg-[#155D38] rounded-full px-6"
                 >
                   Voir tous les produits
                 </Button>
               </div>
-            ) : viewMode === 'grid' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+            ) : (
+              <div className={viewMode === 'grid' 
+                ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6' 
+                : 'space-y-4'
+              }>
                 {filteredProducts.map((product) => (
                   <div 
-                    key={product.id} 
-                    className="bg-white rounded-2xl border border-gray-200 hover:border-[#1A7F4B] overflow-hidden"
-                    style={{transition: 'border-color 0.2s ease'}}
+                    key={product.id}
+                    className={`bg-white rounded-2xl border border-gray-200 overflow-hidden group hover:shadow-lg ${
+                      viewMode === 'list' ? 'flex' : ''
+                    }`}
+                    style={{transition: 'all 0.3s ease'}}
+                    data-testid={`product-card-${product.id}`}
                   >
-                    <div className="relative h-48 overflow-hidden bg-gray-100">
-                      <Link to={`/shop/product/${product.id}`}>
-                        <img 
-                          src={product.image_url ? `${API.replace('/api', '')}${product.image_url}` : getProductImage(product.name)}
-                          alt={product.name}
-                          className="w-full h-full object-cover"
-                        />
-                      </Link>
-                      {product.quantity < 10 && (
-                        <span className="absolute top-3 left-3 px-2.5 py-1 bg-amber-500 text-white text-xs font-bold rounded-full">
+                    {/* Image */}
+                    <Link 
+                      to={`/shop/product/${product.id}`}
+                      className={`block relative overflow-hidden bg-gray-100 ${
+                        viewMode === 'list' ? 'w-48 flex-shrink-0' : 'aspect-square'
+                      }`}
+                    >
+                      <img 
+                        src={product.image_url ? `${API.replace('/api', '')}${product.image_url}` : getProductImage(product.name)}
+                        alt={product.name}
+                        className="w-full h-full object-cover group-hover:scale-105"
+                        style={{transition: 'transform 0.3s ease'}}
+                      />
+                      {product.quantity <= 5 && product.quantity > 0 && (
+                        <span className="absolute top-3 left-3 bg-orange-500 text-white text-xs font-bold px-2 py-1 rounded-full">
                           Stock limité
                         </span>
                       )}
-                      <button className="absolute top-3 right-3 w-8 h-8 bg-white rounded-full flex items-center justify-center border border-gray-200 hover:border-red-300 hover:text-red-500" style={{transition: 'all 0.2s ease'}}>
-                        <Heart className="w-4 h-4" />
+                      {product.quantity === 0 && (
+                        <span className="absolute top-3 left-3 bg-red-500 text-white text-xs font-bold px-2 py-1 rounded-full">
+                          Rupture
+                        </span>
+                      )}
+                      <button 
+                        className="absolute top-3 right-3 w-9 h-9 bg-white rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-red-50"
+                        style={{transition: 'all 0.3s ease'}}
+                      >
+                        <Heart className="w-4 h-4 text-gray-400 hover:text-red-500" />
                       </button>
-                    </div>
-                    <div className="p-4">
-                      <Link to={`/shop/product/${product.id}`}>
-                        <h3 className="font-bold text-gray-900 hover:text-[#1A7F4B] mb-1.5 line-clamp-1 text-base" style={{transition: 'color 0.2s ease'}}>
-                          {product.name}
-                        </h3>
-                      </Link>
-                      <div className="flex gap-0.5 mb-1.5">
-                        {[1,2,3,4,5].map(i => (
-                          <Star key={i} className={`w-3.5 h-3.5 ${i <= 4 ? 'fill-amber-400 text-amber-400' : 'text-gray-300'}`} />
-                        ))}
-                        <span className="text-gray-400 text-xs ml-1">(24)</span>
+                    </Link>
+
+                    {/* Content */}
+                    <div className={`p-5 ${viewMode === 'list' ? 'flex-1 flex flex-col justify-between' : ''}`}>
+                      <div>
+                        <Link to={`/shop/product/${product.id}`}>
+                          <h3 className="font-bold text-gray-900 mb-2 group-hover:text-[#1A7F4B] line-clamp-2" style={{transition: 'color 0.2s ease'}}>
+                            {product.name}
+                          </h3>
+                        </Link>
+                        {viewMode === 'list' && product.description && (
+                          <p className="text-gray-500 text-sm mb-3 line-clamp-2">{product.description}</p>
+                        )}
+                        <div className="flex items-center gap-1 mb-3">
+                          {[...Array(5)].map((_, i) => (
+                            <Star key={i} className={`w-4 h-4 ${i < 4 ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'}`} />
+                          ))}
+                          <span className="text-gray-400 text-sm ml-1">(24)</span>
+                        </div>
                       </div>
-                      <p className="text-xs text-gray-500 mb-2">Stock : {product.quantity} unités</p>
+
                       <div className="flex items-center justify-between">
                         <p className="text-xl font-black text-[#1A7F4B]">
                           {formatPrice(product.sale_price)}
                         </p>
-                        <Button 
-                          size="icon"
-                          className="w-9 h-9 rounded-full bg-[#1A7F4B] hover:bg-[#155D38]"
+                        <Button
                           onClick={() => addToCart(product)}
                           disabled={product.quantity === 0}
+                          className="w-10 h-10 rounded-full bg-[#1A7F4B] hover:bg-[#155D38] p-0 disabled:opacity-50"
+                          data-testid={`add-to-cart-${product.id}`}
                         >
-                          <Plus className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {filteredProducts.map((product) => (
-                  <div key={product.id} className="bg-white rounded-2xl border border-gray-200 hover:border-[#1A7F4B] overflow-hidden" style={{transition: 'border-color 0.2s ease'}}>
-                    <div className="p-5 flex gap-5">
-                      <Link to={`/shop/product/${product.id}`} className="flex-shrink-0">
-                        <div className="w-32 h-32 bg-gray-100 rounded-xl overflow-hidden">
-                          <img 
-                            src={product.image_url ? `${API.replace('/api', '')}${product.image_url}` : getProductImage(product.name)}
-                            alt={product.name}
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                      </Link>
-                      <div className="flex-1 flex flex-col justify-between">
-                        <div>
-                          <Link to={`/shop/product/${product.id}`}>
-                            <h3 className="font-bold text-lg text-gray-900 hover:text-[#1A7F4B] mb-1.5" style={{transition: 'color 0.2s ease'}}>
-                              {product.name}
-                            </h3>
-                          </Link>
-                          <p className="text-gray-600 mb-2 line-clamp-2 text-sm">{product.description || "Produit local haïtien de qualité supérieure."}</p>
-                          <div className="flex gap-0.5 mb-1.5">
-                            {[1,2,3,4,5].map(i => (
-                              <Star key={i} className={`w-3.5 h-3.5 ${i <= 4 ? 'fill-amber-400 text-amber-400' : 'text-gray-300'}`} />
-                            ))}
-                            <span className="text-gray-400 text-xs ml-2">(24 avis)</span>
-                          </div>
-                          <p className="text-xs text-gray-500">Stock : {product.quantity} unités disponibles</p>
-                        </div>
-                      </div>
-                      <div className="flex flex-col items-end justify-between">
-                        <p className="text-2xl font-black text-[#1A7F4B]">
-                          {formatPrice(product.sale_price)}
-                        </p>
-                        <Button 
-                          className="bg-[#1A7F4B] hover:bg-[#155D38] rounded-full px-6"
-                          onClick={() => addToCart(product)}
-                          disabled={product.quantity === 0}
-                        >
-                          <Plus className="w-4 h-4 mr-1.5" />
-                          Ajouter
+                          <Plus className="w-5 h-5" />
                         </Button>
                       </div>
                     </div>
@@ -572,88 +544,76 @@ const Catalog = () => {
       {/* ===== MOBILE FILTER DRAWER ===== */}
       {showMobileFilter && (
         <div className="fixed inset-0 z-50 lg:hidden">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setShowMobileFilter(false)} />
-          <div className="absolute right-0 top-0 h-full w-72 bg-white p-5 overflow-y-auto">
+          <div className="absolute inset-0 bg-black/50" onClick={() => setShowMobileFilter(false)} />
+          <div className="absolute right-0 top-0 h-full w-80 bg-white p-6 overflow-y-auto">
             <div className="flex items-center justify-between mb-6">
-              <h3 className="font-black text-lg text-gray-900">Filtres</h3>
-              <button onClick={() => setShowMobileFilter(false)} className="p-2 hover:bg-gray-100 rounded-full">
-                <X className="w-5 h-5" />
+              <h3 className="text-xl font-bold">Filtres</h3>
+              <button onClick={() => setShowMobileFilter(false)}>
+                <X className="w-6 h-6" />
               </button>
             </div>
-            
+
             {/* Categories */}
             <div className="mb-6">
-              <h4 className="font-bold mb-3 text-gray-700 text-sm tracking-wide">CATÉGORIES</h4>
-              <div className="space-y-1">
-                {Object.entries(categoryLabels).map(([key, label]) => (
+              <h4 className="font-bold mb-3 text-sm">CATÉGORIES</h4>
+              <div className="space-y-2">
+                <button
+                  onClick={() => {
+                    handleCategoryChange('all');
+                    setShowMobileFilter(false);
+                  }}
+                  className={`w-full text-left px-3 py-2 rounded-lg ${
+                    selectedCategoryId === 'all' ? 'bg-[#E8F5EE] text-[#1A7F4B]' : 'hover:bg-gray-100'
+                  }`}
+                >
+                  Tous les Produits
+                </button>
+                {categories.map((category) => (
                   <button
-                    key={key}
+                    key={category.id}
                     onClick={() => {
-                      handleCategoryChange(key);
+                      handleCategoryChange(category.id);
                       setShowMobileFilter(false);
                     }}
-                    className={`w-full text-left px-3 py-2.5 rounded-lg font-medium text-sm ${
-                      selectedCategory === key 
-                        ? 'bg-[#E8F5EE] text-[#1A7F4B]' 
-                        : 'hover:bg-gray-100 text-gray-600'
+                    className={`w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 ${
+                      selectedCategoryId === category.id ? 'bg-[#E8F5EE] text-[#1A7F4B]' : 'hover:bg-gray-100'
                     }`}
                   >
-                    {label}
+                    {category.icon && <span>{category.icon}</span>}
+                    {category.name}
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Price Sort */}
+            {/* Sort */}
             <div>
-              <h4 className="font-bold mb-3 text-gray-700 text-sm tracking-wide">TRIER PAR PRIX</h4>
-              <div className="space-y-1">
-                <button 
-                  onClick={() => {
-                    setSortBy('price-asc');
-                    setShowMobileFilter(false);
-                  }}
-                  className={`w-full text-left px-3 py-2.5 rounded-lg font-medium text-sm ${
-                    sortBy === 'price-asc' 
-                      ? 'bg-[#E8F5EE] text-[#1A7F4B]' 
-                      : 'hover:bg-gray-100 text-gray-600'
-                  }`}
-                >
-                  Prix croissant ↑
-                </button>
-                <button 
-                  onClick={() => {
-                    setSortBy('price-desc');
-                    setShowMobileFilter(false);
-                  }}
-                  className={`w-full text-left px-3 py-2.5 rounded-lg font-medium text-sm ${
-                    sortBy === 'price-desc' 
-                      ? 'bg-[#E8F5EE] text-[#1A7F4B]' 
-                      : 'hover:bg-gray-100 text-gray-600'
-                  }`}
-                >
-                  Prix décroissant ↓
-                </button>
-              </div>
+              <h4 className="font-bold mb-3 text-sm">TRIER PAR</h4>
+              <Select value={sortBy} onValueChange={(v) => { setSortBy(v); setShowMobileFilter(false); }}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="name">Nom (A-Z)</SelectItem>
+                  <SelectItem value="price-asc">Prix croissant</SelectItem>
+                  <SelectItem value="price-desc">Prix décroissant</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
         </div>
       )}
 
       {/* ===== FOOTER ===== */}
-      <footer className="bg-gray-900 text-white py-10 mt-12">
+      <footer className="bg-gray-900 text-white py-8 mt-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row justify-between items-center gap-5">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 bg-[#1A7F4B] rounded-xl flex items-center justify-center">
-                <span className="text-white font-black text-lg">A</span>
-              </div>
-              <div>
-                <h3 className="text-lg font-black">Afèpanou</h3>
-                <p className="text-gray-400 text-xs">Produits Locaux • Communauté</p>
-              </div>
-            </div>
-            <p className="text-gray-400 text-sm">© 2024 Afèpanou. Tous droits réservés. 🇭🇹</p>
+          <div className="flex flex-col md:flex-row justify-between items-center gap-3">
+            <p className="text-gray-500 text-sm">
+              © 2024 Afèpanou. Tous droits réservés.
+            </p>
+            <p className="text-gray-500 text-sm">
+              Fait avec ❤️ en Haïti 🇭🇹
+            </p>
           </div>
         </div>
       </footer>
