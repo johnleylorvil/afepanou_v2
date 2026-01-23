@@ -8,7 +8,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { 
   ShoppingCart, Phone, Home, Upload, CheckCircle, Copy, 
-  AlertCircle, CreditCard, Smartphone
+  AlertCircle, CreditCard, Smartphone, DollarSign, RefreshCw
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
@@ -16,6 +16,11 @@ import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
 // Format price in Gourdes
 const formatPrice = (price) => {
   return `${price.toLocaleString()} HTG`;
+};
+
+// Format price in USD
+const formatUSD = (price) => {
+  return `$${price.toFixed(2)} USD`;
 };
 
 // Product images placeholders
@@ -46,6 +51,8 @@ const Checkout = () => {
   const [orderNumber, setOrderNumber] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('moncash'); // 'moncash' or 'paypal'
   const [paypalConfig, setPaypalConfig] = useState(null);
+  const [exchangeRate, setExchangeRate] = useState(132); // Default rate
+  const [paypalOrderId, setPaypalOrderId] = useState(null);
   
   // Form data
   const [formData, setFormData] = useState({
@@ -72,6 +79,9 @@ const Checkout = () => {
       if (response.ok) {
         const config = await response.json();
         setPaypalConfig(config);
+        if (config.exchange_rate) {
+          setExchangeRate(config.exchange_rate);
+        }
       }
     } catch (error) {
       console.error('Error loading PayPal config:', error);
@@ -95,6 +105,11 @@ const Checkout = () => {
 
   const getTotal = () => {
     return getSubtotal() + getDeliveryFee();
+  };
+
+  // Convert HTG to USD using current exchange rate
+  const convertToUSD = (amountHTG) => {
+    return (amountHTG / exchangeRate).toFixed(2);
   };
 
   const handleInputChange = (e) => {
@@ -137,6 +152,17 @@ const Checkout = () => {
     }
   };
 
+  // Prepare cart items for order
+  const prepareCartItems = () => {
+    return cart.map(item => ({
+      product_id: item.product.id,
+      product_name: item.product.name,
+      quantity: item.quantity,
+      unit_price: item.product.sale_price,
+      total: item.product.sale_price * item.quantity
+    }));
+  };
+
   const submitOrder = async () => {
     if (!paymentProof) {
       toast.error('Tanpri uploade prèv peman MonCash ou');
@@ -155,13 +181,7 @@ const Checkout = () => {
       formDataUpload.append('delivery_address', `${formData.address}, ${formData.city}`);
       formDataUpload.append('notes', formData.notes || '');
       formDataUpload.append('total_amount', getTotal().toString());
-      formDataUpload.append('items', JSON.stringify(cart.map(item => ({
-        product_id: item.product.id,
-        product_name: item.product.name,
-        quantity: item.quantity,
-        unit_price: item.product.sale_price,
-        total: item.product.sale_price * item.quantity
-      }))));
+      formDataUpload.append('items', JSON.stringify(prepareCartItems()));
 
       const response = await fetch(`${API}/shop/orders/moncash`, {
         method: 'POST',
@@ -185,6 +205,70 @@ const Checkout = () => {
       toast.error(error.message || 'Erè nan soumisyon kòmand lan. Tanpri eseye ankò.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Create PayPal order
+  const createPayPalOrder = async () => {
+    try {
+      const response = await fetch(`${API}/paypal/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          total_amount_htg: getTotal(),
+          description: `Afepanou - Commande`,
+          customer_name: formData.fullName,
+          customer_phone: formData.phone,
+          customer_email: formData.email || null,
+          delivery_address: `${formData.address}, ${formData.city}`,
+          items: prepareCartItems(),
+          notes: formData.notes || null
+        })
+      });
+      
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.detail || 'Erreur création commande');
+      }
+      
+      const data = await response.json();
+      setPaypalOrderId(data.order_id);
+      return data.id;
+    } catch (error) {
+      console.error('PayPal create order error:', error);
+      toast.error(error.message || 'Erè nan kreye kòmand PayPal');
+      throw error;
+    }
+  };
+
+  // Capture PayPal payment
+  const capturePayPalPayment = async (data) => {
+    try {
+      const response = await fetch(
+        `${API}/paypal/orders/${data.orderID}/capture?payer_id=${data.payerID}${paypalOrderId ? `&order_id=${paypalOrderId}` : ''}`, 
+        { method: 'POST' }
+      );
+      
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.detail || 'Erreur capture paiement');
+      }
+      
+      const result = await response.json();
+      
+      if (result.status === 'COMPLETED') {
+        setOrderNumber(result.order_number || `PP-${data.orderID.slice(0, 8)}`);
+        setStep(3);
+        localStorage.removeItem('afepanou_cart');
+        window.dispatchEvent(new Event('cartUpdated'));
+        toast.success('Peman regle avèk siksè!');
+      }
+      
+      return result;
+    } catch (error) {
+      console.error('PayPal capture error:', error);
+      toast.error(error.message || 'Erè nan peman PayPal');
+      throw error;
     }
   };
 
@@ -225,7 +309,7 @@ const Checkout = () => {
       <div className="bg-gray-900 text-white text-sm">
         <div className="container mx-auto px-4 py-2 flex justify-between items-center">
           <span>🇭🇹 Kreyòl | HTG (Gourde)</span>
-          <span>Peman sekirize via MonCash</span>
+          <span>Peman sekirize via MonCash oswa PayPal</span>
         </div>
       </div>
 
@@ -301,6 +385,7 @@ const Checkout = () => {
                       <Input
                         id="fullName"
                         name="fullName"
+                        data-testid="checkout-fullname-input"
                         value={formData.fullName}
                         onChange={handleInputChange}
                         placeholder="Non ou ak siyati"
@@ -312,6 +397,7 @@ const Checkout = () => {
                       <Input
                         id="phone"
                         name="phone"
+                        data-testid="checkout-phone-input"
                         value={formData.phone}
                         onChange={handleInputChange}
                         placeholder="+509 XXXX XXXX"
@@ -325,6 +411,7 @@ const Checkout = () => {
                       id="email"
                       name="email"
                       type="email"
+                      data-testid="checkout-email-input"
                       value={formData.email}
                       onChange={handleInputChange}
                       placeholder="email@example.com"
@@ -335,6 +422,7 @@ const Checkout = () => {
                     <Input
                       id="address"
                       name="address"
+                      data-testid="checkout-address-input"
                       value={formData.address}
                       onChange={handleInputChange}
                       placeholder="Ri, nimewo kay, katye"
@@ -346,6 +434,7 @@ const Checkout = () => {
                     <Input
                       id="city"
                       name="city"
+                      data-testid="checkout-city-input"
                       value={formData.city}
                       onChange={handleInputChange}
                       placeholder="Pòtoprens, Okay, Gonayiv..."
@@ -357,6 +446,7 @@ const Checkout = () => {
                     <Textarea
                       id="notes"
                       name="notes"
+                      data-testid="checkout-notes-input"
                       value={formData.notes}
                       onChange={handleInputChange}
                       placeholder="Enstriksyon espesyal pou livrezon..."
@@ -365,6 +455,7 @@ const Checkout = () => {
                   </div>
                   <Button 
                     onClick={proceedToPayment}
+                    data-testid="proceed-to-payment-btn"
                     className="w-full h-12 bg-green-600 hover:bg-green-700 text-lg font-semibold"
                   >
                     Kontinye nan Peman
@@ -388,6 +479,7 @@ const Checkout = () => {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <button
                         onClick={() => setPaymentMethod('moncash')}
+                        data-testid="payment-method-moncash"
                         className={`p-4 rounded-lg border-2 transition-all ${
                           paymentMethod === 'moncash' 
                             ? 'border-orange-500 bg-orange-50' 
@@ -403,9 +495,10 @@ const Checkout = () => {
                         </div>
                       </button>
                       
-                      {paypalConfig?.client_id && (
+                      {paypalConfig?.is_configured && (
                         <button
                           onClick={() => setPaymentMethod('paypal')}
+                          data-testid="payment-method-paypal"
                           className={`p-4 rounded-lg border-2 transition-all ${
                             paymentMethod === 'paypal' 
                               ? 'border-blue-500 bg-blue-50' 
@@ -426,7 +519,7 @@ const Checkout = () => {
                 </Card>
 
                 {/* PayPal Payment */}
-                {paymentMethod === 'paypal' && paypalConfig?.client_id && (
+                {paymentMethod === 'paypal' && paypalConfig?.is_configured && (
                   <Card className="shadow-lg border-2 border-blue-400">
                     <CardHeader className="bg-blue-600 text-white rounded-t-lg">
                       <CardTitle className="flex items-center gap-2">
@@ -435,61 +528,51 @@ const Checkout = () => {
                       </CardTitle>
                     </CardHeader>
                     <CardContent className="p-6">
-                      <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6">
-                        <p className="text-blue-800">
-                          Klike sou bouton PayPal anba a pou peye ak kont PayPal ou oswa kat kredi/debi ou.
-                        </p>
-                        {paypalConfig.mode === 'sandbox' && (
-                          <p className="text-sm text-blue-600 mt-2">
-                            ⚠️ Mode Test: Itilize kont sandbox PayPal pou teste
-                          </p>
-                        )}
+                      {/* Currency Conversion Info */}
+                      <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-lg p-4 mb-6">
+                        <div className="flex items-center gap-2 mb-3">
+                          <RefreshCw className="w-5 h-5 text-blue-600" />
+                          <h4 className="font-semibold text-blue-900">Konvèsyon Deviz</h4>
+                        </div>
+                        <div className="grid grid-cols-2 gap-4">
+                          <div className="bg-white p-3 rounded-lg border">
+                            <p className="text-xs text-gray-500 mb-1">Montan an Goud</p>
+                            <p className="text-xl font-bold text-green-600">{formatPrice(getTotal())}</p>
+                          </div>
+                          <div className="bg-white p-3 rounded-lg border">
+                            <p className="text-xs text-gray-500 mb-1">Ekivalan PayPal</p>
+                            <p className="text-xl font-bold text-blue-600">{formatUSD(parseFloat(convertToUSD(getTotal())))}</p>
+                          </div>
+                        </div>
+                        <div className="mt-3 flex items-center gap-2 text-sm text-gray-600">
+                          <DollarSign className="w-4 h-4" />
+                          <span>Taux: 1 USD = {exchangeRate} HTG</span>
+                        </div>
                       </div>
+
+                      {paypalConfig.mode === 'sandbox' && (
+                        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 mb-4">
+                          <p className="text-sm text-yellow-800">
+                            ⚠️ <strong>Mode Test:</strong> Itilize kont sandbox PayPal pou teste
+                          </p>
+                        </div>
+                      )}
                       
                       <PayPalScriptProvider options={{ 
                         clientId: paypalConfig.client_id,
                         currency: "USD"
                       }}>
                         <PayPalButtons
-                          style={{ layout: "vertical" }}
-                          createOrder={async () => {
-                            try {
-                              const response = await fetch(`${API}/paypal/orders`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                  total_amount: getTotal() / 140, // Convert HTG to USD (approximate)
-                                  currency: "USD",
-                                  description: `Afepanou - Commande`
-                                })
-                              });
-                              const data = await response.json();
-                              return data.id;
-                            } catch (error) {
-                              toast.error('Erè nan kreye kòmand PayPal');
-                              throw error;
-                            }
-                          }}
-                          onApprove={async (data) => {
-                            try {
-                              const response = await fetch(`${API}/paypal/orders/${data.orderID}/capture?payer_id=${data.payerID}`, {
-                                method: 'POST'
-                              });
-                              const result = await response.json();
-                              if (result.status === 'COMPLETED') {
-                                setOrderNumber(`PP-${data.orderID.slice(0, 8)}`);
-                                setStep(3);
-                                localStorage.removeItem('afepanou_cart');
-                                window.dispatchEvent(new Event('cartUpdated'));
-                                toast.success('Peman regle avèk siksè!');
-                              }
-                            } catch (error) {
-                              toast.error('Erè nan peman PayPal');
-                            }
-                          }}
+                          style={{ layout: "vertical", shape: "rect" }}
+                          data-testid="paypal-buttons"
+                          createOrder={createPayPalOrder}
+                          onApprove={capturePayPalPayment}
                           onError={(err) => {
                             console.error('PayPal error:', err);
-                            toast.error('Erè nan peman PayPal');
+                            toast.error('Erè nan peman PayPal. Tanpri eseye ankò.');
+                          }}
+                          onCancel={() => {
+                            toast.info('Peman PayPal anile');
                           }}
                         />
                       </PayPalScriptProvider>
@@ -498,6 +581,7 @@ const Checkout = () => {
                         <Button 
                           variant="outline" 
                           onClick={() => setStep(1)}
+                          data-testid="back-to-info-btn"
                           className="w-full"
                         >
                           ← Retounen
@@ -540,6 +624,7 @@ const Checkout = () => {
                         <Button 
                           variant="outline" 
                           size="sm"
+                          data-testid="copy-moncash-btn"
                           onClick={() => copyToClipboard(MONCASH_NUMBER.replace(/\s/g, ''))}
                         >
                           <Copy className="w-4 h-4 mr-1" />
@@ -610,6 +695,7 @@ const Checkout = () => {
                             onChange={handleFileUpload}
                             className="hidden"
                             id="payment-proof"
+                            data-testid="payment-proof-input"
                           />
                           <Label 
                             htmlFor="payment-proof" 
@@ -626,6 +712,7 @@ const Checkout = () => {
                         variant="outline" 
                         onClick={() => setStep(1)}
                         className="flex-1"
+                        data-testid="moncash-back-btn"
                       >
                         ← Retounen
                       </Button>
@@ -633,6 +720,7 @@ const Checkout = () => {
                         onClick={submitOrder}
                         disabled={!paymentProof || loading}
                         className="flex-1 bg-green-600 hover:bg-green-700"
+                        data-testid="submit-moncash-order-btn"
                       >
                         {loading ? 'Ap soumèt...' : 'Soumèt Kòmand'}
                       </Button>
@@ -646,39 +734,44 @@ const Checkout = () => {
 
             {/* Step 3: Confirmation */}
             {step === 3 && (
-              <Card className="shadow-lg">
+              <Card className="shadow-lg" data-testid="order-confirmation">
                 <CardContent className="p-12 text-center">
                   <div className="w-24 h-24 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-6">
                     <CheckCircle className="w-12 h-12 text-green-600" />
                   </div>
                   <h2 className="text-3xl font-bold text-gray-900 mb-2">Mèsi pou kòmand ou!</h2>
                   <p className="text-gray-600 mb-6">
-                    Nou resevwa kòmand ou ak prèv peman an. N ap verifye epi kontakte ou byen vit.
+                    {paymentMethod === 'paypal' 
+                      ? 'Peman ou resevwa. N ap prepare kòmand ou.'
+                      : 'Nou resevwa kòmand ou ak prèv peman an. N ap verifye epi kontakte ou byen vit.'
+                    }
                   </p>
                   
                   <div className="bg-gray-100 rounded-lg p-6 mb-6">
                     <p className="text-sm text-gray-500 mb-1">Nimewo Kòmand:</p>
-                    <p className="text-2xl font-bold text-green-600">{orderNumber}</p>
+                    <p className="text-2xl font-bold text-green-600" data-testid="order-number">{orderNumber}</p>
                   </div>
 
                   <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 mb-6 text-left">
                     <h4 className="font-semibold text-yellow-800 mb-2">⏳ Kisa k ap pase apre sa?</h4>
                     <ul className="text-sm text-yellow-700 space-y-1">
-                      <li>1. Nou pral verifye peman MonCash ou</li>
-                      <li>2. Ou pral resevwa yon apèl oswa mesaj konfirmasyon</li>
-                      <li>3. Kòmand ou ap prepare pou livrezon</li>
-                      <li>4. Livrezon nan 24-48 èdtan</li>
+                      {paymentMethod === 'moncash' && (
+                        <li>1. Nou pral verifye peman MonCash ou</li>
+                      )}
+                      <li>{paymentMethod === 'moncash' ? '2' : '1'}. Ou pral resevwa yon apèl oswa mesaj konfirmasyon</li>
+                      <li>{paymentMethod === 'moncash' ? '3' : '2'}. Kòmand ou ap prepare pou livrezon</li>
+                      <li>{paymentMethod === 'moncash' ? '4' : '3'}. Livrezon nan 24-48 èdtan</li>
                     </ul>
                   </div>
 
                   <div className="flex gap-4 justify-center">
                     <Link to="/shop">
-                      <Button variant="outline" className="border-green-600 text-green-600">
+                      <Button variant="outline" className="border-green-600 text-green-600" data-testid="return-home-btn">
                         Retounen Lakay
                       </Button>
                     </Link>
                     <Link to="/shop/catalog">
-                      <Button className="bg-green-600 hover:bg-green-700">
+                      <Button className="bg-green-600 hover:bg-green-700" data-testid="continue-shopping-btn">
                         Kontinye Achte
                       </Button>
                     </Link>
@@ -739,15 +832,37 @@ const Checkout = () => {
                   )}
                   <div className="flex justify-between text-xl font-bold pt-2 border-t">
                     <span>Total</span>
-                    <span className="text-green-600">{formatPrice(getTotal())}</span>
+                    <span className="text-green-600" data-testid="order-total">{formatPrice(getTotal())}</span>
                   </div>
+                  
+                  {/* USD Equivalent for PayPal */}
+                  {paymentMethod === 'paypal' && paypalConfig?.is_configured && (
+                    <div className="bg-blue-50 p-2 rounded mt-2">
+                      <div className="flex justify-between text-sm">
+                        <span className="text-blue-700">PayPal (USD)</span>
+                        <span className="font-semibold text-blue-700" data-testid="order-total-usd">
+                          {formatUSD(parseFloat(convertToUSD(getTotal())))}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                {/* Payment Method */}
-                <div className="mt-4 p-3 bg-orange-50 rounded-lg">
-                  <div className="flex items-center gap-2 text-orange-700">
-                    <Smartphone className="w-5 h-5" />
-                    <span className="font-semibold">Peman via MonCash</span>
+                {/* Payment Method Indicator */}
+                <div className="mt-4 p-3 rounded-lg" style={{ 
+                  backgroundColor: paymentMethod === 'paypal' ? '#EFF6FF' : '#FFF7ED' 
+                }}>
+                  <div className="flex items-center gap-2" style={{ 
+                    color: paymentMethod === 'paypal' ? '#1D4ED8' : '#C2410C' 
+                  }}>
+                    {paymentMethod === 'paypal' ? (
+                      <CreditCard className="w-5 h-5" />
+                    ) : (
+                      <Smartphone className="w-5 h-5" />
+                    )}
+                    <span className="font-semibold">
+                      Peman via {paymentMethod === 'paypal' ? 'PayPal' : 'MonCash'}
+                    </span>
                   </div>
                 </div>
               </CardContent>
