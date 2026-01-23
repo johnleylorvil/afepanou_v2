@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useState, useEffect, useContext, useRef } from 'react';
 import { AuthContext, API } from '../../App';
 import { apiClient } from '../../utils/api';
 import { Button } from '@/components/ui/button';
@@ -8,7 +8,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { toast } from 'sonner';
-import { Plus, Edit, Trash2, FolderOpen, GripVertical } from 'lucide-react';
+import { Plus, Edit, Trash2, FolderOpen, GripVertical, Upload, Image as ImageIcon } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
 
 const Categories = () => {
@@ -17,6 +17,9 @@ const Categories = () => {
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState(null);
+  const [imageFile, setImageFile] = useState(null);
+  const [imagePreview, setImagePreview] = useState(null);
+  const fileInputRef = useRef(null);
   
   const [formData, setFormData] = useState({
     name: '',
@@ -41,6 +44,43 @@ const Categories = () => {
     }
   };
 
+  const handleImageChange = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      if (file.size > 5 * 1024 * 1024) {
+        toast.error('Image trop grande (max 5MB)');
+        return;
+      }
+      setImageFile(file);
+      setImagePreview(URL.createObjectURL(file));
+    }
+  };
+
+  const uploadImage = async (categoryId) => {
+    if (!imageFile) return null;
+
+    const formDataUpload = new FormData();
+    formDataUpload.append('file', imageFile);
+
+    try {
+      const response = await fetch(`${API}/categories/${categoryId}/upload-image`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        },
+        body: formDataUpload
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        return data.image_url;
+      }
+    } catch (error) {
+      console.error('Image upload error:', error);
+    }
+    return null;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
@@ -50,12 +90,20 @@ const Categories = () => {
         display_order: parseInt(formData.display_order) || 0
       };
       
+      let categoryId;
       if (editingCategory) {
         await api.put(`/categories/${editingCategory.id}`, data);
+        categoryId = editingCategory.id;
         toast.success('Catégorie modifiée avec succès');
       } else {
-        await api.post('/categories', data);
+        const result = await api.post('/categories', data);
+        categoryId = result.id;
         toast.success('Catégorie créée avec succès');
+      }
+
+      // Upload image if provided
+      if (imageFile) {
+        await uploadImage(categoryId);
       }
 
       setDialogOpen(false);
@@ -74,6 +122,9 @@ const Categories = () => {
       icon: category.icon || '',
       display_order: category.display_order || 0
     });
+    if (category.image_url) {
+      setImagePreview(`${API.replace('/api', '')}${category.image_url}`);
+    }
     setDialogOpen(true);
   };
 
@@ -93,6 +144,9 @@ const Categories = () => {
   const resetForm = () => {
     setFormData({ name: '', description: '', icon: '', display_order: 0 });
     setEditingCategory(null);
+    setImageFile(null);
+    setImagePreview(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleDialogChange = (open) => {
@@ -118,11 +172,58 @@ const Categories = () => {
               Nouvelle Catégorie
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-w-md" data-testid="category-dialog">
+          <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto" data-testid="category-dialog">
             <DialogHeader>
               <DialogTitle>{editingCategory ? 'Modifier la catégorie' : 'Nouvelle catégorie'}</DialogTitle>
             </DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-4">
+              {/* Image Upload Section */}
+              <div className="border-2 border-dashed border-slate-300 rounded-lg p-4">
+                <Label className="text-base font-semibold">Image de la catégorie</Label>
+                <div className="mt-3 flex flex-col items-center gap-3">
+                  {imagePreview ? (
+                    <div className="relative w-full">
+                      <img src={imagePreview} alt="Preview" className="w-full h-32 object-cover rounded-lg" />
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        className="absolute top-2 right-2"
+                        onClick={() => {
+                          setImagePreview(null);
+                          setImageFile(null);
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                        }}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="w-full h-32 bg-slate-100 rounded-lg flex items-center justify-center">
+                      <ImageIcon className="w-10 h-10 text-slate-400" />
+                    </div>
+                  )}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImageChange}
+                    className="hidden"
+                    id="category-image-upload"
+                    data-testid="category-image-input"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload className="h-4 w-4 mr-2" />
+                    {imagePreview ? 'Changer l\'image' : 'Télécharger une image'}
+                  </Button>
+                  <p className="text-xs text-slate-500">JPG, PNG ou WEBP (max 5MB)</p>
+                </div>
+              </div>
+
               <div>
                 <Label htmlFor="name">Nom de la catégorie *</Label>
                 <Input
@@ -191,6 +292,7 @@ const Categories = () => {
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-12">Ordre</TableHead>
+                    <TableHead className="w-20">Image</TableHead>
                     <TableHead>Nom</TableHead>
                     <TableHead>Description</TableHead>
                     <TableHead>Icône</TableHead>
@@ -205,6 +307,19 @@ const Categories = () => {
                           <GripVertical className="h-4 w-4 text-slate-400" />
                           <span className="text-slate-600">{category.display_order}</span>
                         </div>
+                      </TableCell>
+                      <TableCell>
+                        {category.image_url ? (
+                          <img 
+                            src={`${API.replace('/api', '')}${category.image_url}`} 
+                            alt={category.name}
+                            className="w-12 h-12 object-cover rounded"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 bg-slate-100 rounded flex items-center justify-center">
+                            <ImageIcon className="w-6 h-6 text-slate-400" />
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell className="font-medium">{category.name}</TableCell>
                       <TableCell className="text-slate-500 max-w-xs truncate">
