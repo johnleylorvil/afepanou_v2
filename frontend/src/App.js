@@ -1,53 +1,135 @@
-import { useEffect } from "react";
-import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import axios from "axios";
+import React, { useState, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import '@/App.css';
+import Login from './components/Login';
+import ManagerDashboard from './components/manager/ManagerDashboard';
+import LivreurDashboard from './components/livreur/LivreurDashboard';
+import Afepanou from './components/shop/Afepanou';
+import Catalog from './components/shop/Catalog';
+import ProductDetail from './components/shop/ProductDetail';
+import Cart from './components/shop/Cart';
+import Checkout from './components/shop/Checkout';
+import { Toaster } from '@/components/ui/sonner';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
+export const API = `${BACKEND_URL}/api`;
 
-const Home = () => {
-  const helloWorldApi = async () => {
-    try {
-      const response = await axios.get(`${API}/`);
-      console.log(response.data.message);
-    } catch (e) {
-      console.error(e, `errored out requesting / api`);
-    }
-  };
+// Auth Context
+export const AuthContext = React.createContext(null);
 
+// Cart wrapper component for Checkout
+const CheckoutWrapper = () => {
+  const [cart, setCart] = useState([]);
+  
   useEffect(() => {
-    helloWorldApi();
+    const savedCart = localStorage.getItem('elogistik_cart');
+    if (savedCart) {
+      setCart(JSON.parse(savedCart));
+    }
   }, []);
 
+  const clearCart = () => {
+    setCart([]);
+    localStorage.removeItem('elogistik_cart');
+    window.dispatchEvent(new Event('cartUpdated'));
+  };
+
   return (
-    <div>
-      <header className="App-header">
-        <a
-          className="App-link"
-          href="https://emergent.sh"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img src="https://avatars.githubusercontent.com/in/1201222?s=120&u=2686cf91179bbafbc7a71bfbc43004cf9ae1acea&v=4" />
-        </a>
-        <p className="mt-5">Building something incredible ~!</p>
-      </header>
-    </div>
+    <Checkout 
+      cart={cart} 
+      clearCart={clearCart} 
+      onBack={() => window.location.href = '/shop/cart'} 
+    />
   );
 };
 
 function App() {
+  const [user, setUser] = useState(null);
+  const [token, setToken] = useState(localStorage.getItem('token'));
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (token) {
+      // Verify token and get user info
+      fetch(`${API}/auth/me`, {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      })
+      .then(res => {
+        if (res.ok) return res.json();
+        throw new Error('Invalid token');
+      })
+      .then(data => {
+        setUser(data);
+        setLoading(false);
+      })
+      .catch(() => {
+        localStorage.removeItem('token');
+        setToken(null);
+        setUser(null);
+        setLoading(false);
+      });
+    } else {
+      setLoading(false);
+    }
+  }, [token]);
+
+  const login = (newToken, userData) => {
+    localStorage.setItem('token', newToken);
+    setToken(newToken);
+    setUser(userData);
+  };
+
+  const logout = () => {
+    localStorage.removeItem('token');
+    setToken(null);
+    setUser(null);
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100">
+        <div className="text-lg text-slate-600">Chargement...</div>
+      </div>
+    );
+  }
+
   return (
-    <div className="App">
+    <AuthContext.Provider value={{ user, token, login, logout }}>
       <BrowserRouter>
         <Routes>
-          <Route path="/" element={<Home />}>
-            <Route index element={<Home />} />
-          </Route>
+          {/* AFEPANOU - E-commerce public routes */}
+          <Route path="/shop" element={<Afepanou />} />
+          <Route path="/shop/catalog" element={<Catalog />} />
+          <Route path="/shop/product/:productId" element={<ProductDetail />} />
+          <Route path="/shop/cart" element={<Cart />} />
+          <Route path="/shop/checkout" element={<CheckoutWrapper />} />
+          
+          {/* E-LOGISTIK - Admin routes */}
+          <Route path="/admin/login" element={!user ? <Login /> : <Navigate to="/admin" />} />
+          <Route
+            path="/admin/*"
+            element={
+              user ? (
+                user.role === 'manager' ? (
+                  <ManagerDashboard />
+                ) : (
+                  <LivreurDashboard />
+                )
+              ) : (
+                <Navigate to="/admin/login" />
+              )
+            }
+          />
+          
+          {/* Default redirect */}
+          <Route path="/" element={<Navigate to="/shop" />} />
+          <Route path="*" element={<Navigate to="/shop" />} />
         </Routes>
       </BrowserRouter>
-    </div>
+      <Toaster richColors position="top-right" />
+    </AuthContext.Provider>
   );
 }
 
