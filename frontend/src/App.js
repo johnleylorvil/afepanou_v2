@@ -103,6 +103,7 @@ function App() {
           {/* AFEPANOU - E-commerce public routes */}
           <Route path="/shop" element={<Afepanou />} />
           <Route path="/shop/catalog" element={<Catalog />} />
+          <Route path="/shop/categories" element={<CategoriesPage />} />
           <Route path="/shop/product/:productId" element={<ProductDetail />} />
           <Route path="/shop/cart" element={<Cart />} />
           <Route path="/shop/checkout" element={<CheckoutWrapper />} />
