@@ -9,6 +9,7 @@ import Catalog from './components/shop/Catalog';
 import ProductDetail from './components/shop/ProductDetail';
 import Cart from './components/shop/Cart';
 import Checkout from './components/shop/Checkout';
+import CategoriesPage from './components/shop/CategoriesPage';
 import { Toaster } from '@/components/ui/sonner';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
