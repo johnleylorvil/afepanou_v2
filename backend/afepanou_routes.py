@@ -168,6 +168,30 @@ async def delete_media_content(content_id: str, current_user: User = Depends(get
         raise HTTPException(status_code=404, detail="Content not found")
     return {"message": "Content deleted"}
 
+# Upload media content image
+@afepanou_router.post("/media-content/{content_id}/upload-image")
+async def upload_media_content_image(content_id: str, file: UploadFile = File(...), current_user: User = Depends(get_current_manager)):
+    content = await db.media_content.find_one({"id": content_id}, {"_id": 0})
+    if not content:
+        raise HTTPException(status_code=404, detail="Content not found")
+    
+    allowed_extensions = [".jpg", ".jpeg", ".png", ".webp"]
+    file_extension = os.path.splitext(file.filename)[1].lower()
+    if file_extension not in allowed_extensions:
+        raise HTTPException(status_code=400, detail="Invalid file type")
+    
+    filename = f"media_{content_id}{file_extension}"
+    file_path = f"/app/backend/uploads/media/{filename}"
+    os.makedirs("/app/backend/uploads/media", exist_ok=True)
+    
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+    
+    image_url = f"/uploads/media/{filename}"
+    await db.media_content.update_one({"id": content_id}, {"$set": {"image_url": image_url}})
+    
+    return {"message": "Image uploaded", "image_url": image_url}
+
 # ==================== FEATURED TAGS SETTINGS ====================
 @afepanou_router.post("/settings/featured-tags")
 async def set_featured_tags(tags: List[FeaturedTag], current_user: User = Depends(get_current_manager)):
